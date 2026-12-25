@@ -1,0 +1,916 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Полевой пульт датчика уровня воды</title>
+<style>
+  :root {
+    --bg: #0f172a;
+    --card: #1e293b;
+    --card-border: #334155;
+    --text: #f8fafc;
+    --muted: #94a3b8;
+    --primary: #3b82f6;
+    --primary-hover: #2563eb;
+    --success: #22c55e;
+    --warn: #f59e0b;
+    --danger: #ef4444;
+  }
+  * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  body { margin: 0; padding: 10px; background: var(--bg); color: var(--text); font-size: 14px; }
+  .header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+  .title { font-size: 16px; font-weight: 700; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+  button, select, input {
+    background: var(--card); color: var(--text); border: 1px solid var(--card-border);
+    border-radius: 8px; padding: 8px 11px; font-size: 13px; cursor: pointer;
+  }
+  button.primary { background: var(--primary); border-color: var(--primary); font-weight: 600; }
+  button.danger { background: #7f1d1d; border-color: #991b1b; }
+  button.warn { background: #78350f; border-color: #92400e; }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  .tabs { display: flex; gap: 6px; margin-bottom: 10px; }
+  .tab { flex: 1; text-align: center; padding: 9px; background: var(--card); border-radius: 8px; font-weight: 600; border: 1px solid var(--card-border); }
+  .tab.active { background: var(--primary); border-color: var(--primary); }
+  .card { background: var(--card); border: 1px solid var(--card-border); border-radius: 10px; padding: 10px; margin-bottom: 10px; }
+  .status-banner { padding: 8px 12px; border-radius: 8px; font-weight: 700; text-align: center; margin-bottom: 8px; color: #0f172a; background: #94a3b8; }
+  .status-ok { background: var(--success); }
+  .status-warn { background: var(--warn); }
+  .status-alarm { background: var(--danger); color: #fff; }
+  .grid-controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 6px; margin-bottom: 8px; }
+  label.field { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--muted); }
+  canvas { width: 100%; display: block; background: #0b1120; border-radius: 6px; border: 1px solid #1e293b; }
+  .slider-row { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+  .slider-row input[type=range] { flex: 1; padding: 0; }
+  .info-box { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; line-height: 1.45; color: #e2e8f0; white-space: pre-wrap; margin-top: 8px; background: #0f172a; padding: 8px; border-radius: 6px; }
+  .cfg-section { font-weight: 700; color: #60a5fa; margin: 12px 0 6px; border-bottom: 1px solid var(--card-border); padding-bottom: 3px; }
+  .cfg-row { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1px dashed #283548; }
+  .cfg-row-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .cfg-name { font-family: monospace; font-weight: 700; font-size: 13px; }
+  .cfg-hint { font-size: 11px; color: var(--muted); }
+  .cfg-input { width: 140px; font-family: monospace; }
+  .hidden { display: none !important; }
+  .log-console { font-family: monospace; font-size: 11px; color: #94a3b8; max-height: 90px; overflow-y: auto; background: #090d16; padding: 6px; border-radius: 6px; margin-top: 6px; }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <div class="title">🌊 Полевой пульт датчика ESP32</div>
+  <div id="usbState" style="font-size:12px; color:#94a3b8;">USB: не подключен</div>
+</div>
+
+<div class="toolbar">
+  <button id="btnConnect" class="primary">🔌 Подключить USB</button>
+  <button id="btnFetchUsb" disabled>📥 Скачать с платы</button>
+  <button id="btnSaveFiles" disabled>💾 Сохранить логи</button>
+  <button id="btnClearUsb" class="danger" disabled>🗑 Очистить плату</button>
+  <button id="btnOpenLocal">📂 Открыть файлы...</button>
+  <input type="file" id="fileInput" multiple accept=".txt,.py" class="hidden">
+</div>
+
+<div class="tabs">
+  <div class="tab active" data-tab="plots">📊 Графики и прогноз</div>
+  <div class="tab" data-tab="config">⚙️ Config.py</div>
+</div>
+
+<!-- ВКЛАДКА 1: ГРАФИКИ -->
+<div id="tab-plots">
+  <div id="statusBanner" class="status-banner">Ожидание данных (подключите USB или откройте файлы)</div>
+
+  <div class="card">
+    <div class="grid-controls">
+      <label class="field">Сессия перезапуска
+        <select id="selSession"><option value="0">Нет данных</option></select>
+      </label>
+      <label class="field">Модель прогноза
+        <select id="selMode">
+          <option value="smart">Smart (полином/прямая)</option>
+          <option value="poly">Полином 2-й степени</option>
+          <option value="logged">Из лога платы</option>
+        </select>
+      </label>
+      <label class="field">Шкала TTL
+        <select id="selScale">
+          <option value="24h">Линейная (до 24ч)</option>
+          <option value="6h">Крупный план (до 6ч)</option>
+          <option value="log">Логарифмическая</option>
+        </select>
+      </label>
+      <label class="field">Крит. уровень (см)
+        <input type="number" id="inpCrit" step="0.5" value="30.0">
+      </label>
+    </div>
+
+    <div style="font-size:12px; color:var(--muted); margin-bottom:4px;">1. Уровень до воды (см) и аппроксимация</div>
+    <canvas id="cvLevel" height="220"></canvas>
+
+    <div class="slider-row">
+      <span style="font-size:12px; color:var(--muted);">Шаг:</span>
+      <input type="range" id="stepSlider" min="0" max="0" value="0">
+      <span id="stepLabel" style="font-family:monospace; font-size:12px;">0 / 0</span>
+    </div>
+    <div id="infoBox" class="info-box">Загрузите логи для анализа.</div>
+  </div>
+
+  <div class="card">
+    <div style="font-size:12px; color:var(--muted); margin-bottom:4px;">2. Расчётный запас времени (TTL)</div>
+    <canvas id="cvTtl" height="140"></canvas>
+  </div>
+
+  <div class="card">
+    <div style="font-size:12px; color:var(--muted); margin-bottom:4px;">3. Напряжение АКБ (В) и Температура (°C)</div>
+    <canvas id="cvBat" height="150"></canvas>
+    <div id="batInfoBox" class="info-box">Нет данных о питании.</div>
+  </div>
+</div>
+
+<!-- ВКЛАДКА 2: CONFIG.PY -->
+<div id="tab-config" class="hidden">
+  <div class="card">
+    <div style="display:flex; flex-wrap:wrap; gap:6px; justify-content:space-between; align-items:center; margin-bottom:8px;">
+      <span id="cfgSourceLabel" style="font-size:12px; color:#60a5fa; font-weight:600;">Шаблон по умолчанию</span>
+      <div style="display:flex; gap:6px;">
+        <button id="btnReadCfgUsb" disabled>🔄 Считать с платы</button>
+        <button id="btnWriteCfgUsb" class="primary" disabled>🚀 Записать на ESP32 и ресет</button>
+      </div>
+    </div>
+    <div id="cfgFormContainer"></div>
+  </div>
+</div>
+
+<div id="consoleLog" class="log-console">Готов к работе. Для USB на Android используйте Chrome + OTG-кабель.</div>
+
+<script>
+// --- ЛОГИРОВАНИЕ В ИНТЕРФЕЙС ---
+function logMsg(txt) {
+  const el = document.getElementById('consoleLog');
+  const ts = new Date().toLocaleTimeString();
+  el.textContent += `\n[${ts}] ${txt}`;
+  el.scrollTop = el.scrollHeight;
+}
+
+// --- ГЛОБАЛЬНОЕ СОСТОЯНИЕ ---
+const MAX_TTL_CAP = 2592000.0;
+const USB_VOLT_THRESHOLD = 4.35;
+
+let CFG = {
+  critical_distance: 30.0,
+  max_datapoints: 10,
+  alarm_before_time: 3600,
+  warning_before_time: 18000,
+  battery_warning_voltage: 3.4
+};
+
+let rawFiles = {
+  "data_log.txt": "",
+  "prediction_log.txt": "",
+  "system_log.txt": "",
+  "config.py": `#measurements
+in_group_delay_ms = 100
+in_group_measurements_n = 3
+inter_group_delay_ms = 5000
+num_groups = 3
+temp_filtering_alpha = 0.10
+use_temp_correction = True
+
+#prediction algorythm
+min_datapoints = 2
+max_datapoints = 10
+alarm_before_time = 3600
+warning_before_time = 3600 * 5
+critical_distance = 30.0
+sampling_time_normal = 600
+sampling_time_fast = 300
+sampling_time_data_collection = 60
+silent_mode_notify_period = 3600
+
+#battery
+battery_warning_voltage = 3.4
+`
+};
+
+let sessions = [];
+let currSessIdx = 0;
+let activePreds = [];
+let parsedCfgLines = [];
+let parsedCfgItems = [];
+
+// --- МАТЕМАТИКА (1-в-1 с Python) ---
+function polyfit2(xList, yList) {
+  const n = xList.length;
+  if (n === 0) return [0, 0, 0];
+  if (n === 1) return [0, 0, yList[0]];
+  if (n === 2) {
+    const dx = xList[1] - xList[0];
+    if (Math.abs(dx) < 1e-12) return [0, 0, (yList[0] + yList[1]) * 0.5];
+    const b = (yList[1] - yList[0]) / dx;
+    return [0, b, yList[0] - b * xList[0]];
+  }
+  let sx = 0, sx2 = 0, sx3 = 0, sx4 = 0, sy = 0, sxy = 0, sx2y = 0;
+  for (let i = 0; i < n; i++) {
+    const x = xList[i], y = yList[i], x2 = x * x;
+    sx += x; sx2 += x2; sx3 += x2 * x; sx4 += x2 * x2;
+    sy += y; sxy += x * y; sx2y += x2 * y;
+  }
+  const m = [
+    [sx4, sx3, sx2, sx2y],
+    [sx3, sx2, sx,  sxy],
+    [sx2, sx,  n,   sy]
+  ];
+  for (let i = 0; i < 3; i++) {
+    let maxRow = i;
+    for (let k = i + 1; k < 3; k++) if (Math.abs(m[k][i]) > Math.abs(m[maxRow][i])) maxRow = k;
+    [m[i], m[maxRow]] = [m[maxRow], m[i]];
+    if (Math.abs(m[i][i]) < 1e-12) {
+      const denom = n * sx2 - sx * sx;
+      if (Math.abs(denom) < 1e-12) return [0, 0, sy / n];
+      const b = (n * sxy - sx * sy) / denom;
+      return [0, b, (sy - b * sx) / n];
+    }
+    for (let k = i + 1; k < 3; k++) {
+      const factor = m[k][i] / m[i][i];
+      for (let j = i; j < 4; j++) m[k][j] -= factor * m[i][j];
+    }
+  }
+  const c = m[2][3] / m[2][2];
+  const b = (m[1][3] - m[1][2] * c) / m[1][1];
+  const a = (m[0][3] - m[0][2] * c - m[0][1] * b) / m[0][0];
+  return [a, b, c];
+}
+
+function smartPolyfit(xList, yList, minImprove = 0.30, noiseFloor = 0.15) {
+  const n = xList.length;
+  if (n === 0) return [0, 0, 0];
+  if (n === 1) return [0, 0, yList[0]];
+  let sx = 0, sx2 = 0, sy = 0, sxy = 0;
+  for (let i = 0; i < n; i++) {
+    sx += xList[i]; sx2 += xList[i] * xList[i];
+    sy += yList[i]; sxy += xList[i] * yList[i];
+  }
+  const denom1 = n * sx2 - sx * sx;
+  if (Math.abs(denom1) < 1e-12) return [0, 0, sy / n];
+  const b1 = (n * sxy - sx * sy) / denom1;
+  const c1 = (sy - b1 * sx) / n;
+  if (n < 3) return [0, b1, c1];
+
+  const [a2, b2, c2] = polyfit2(xList, yList);
+  if (b2 >= 0.0 && a2 < 0.0) return [0, b1, c1];
+
+  let spanX = 0;
+  for (let x of xList) if (Math.abs(x) > spanX) spanX = Math.abs(x);
+  if (Math.abs(a2) * spanX * spanX < noiseFloor) return [0, b1, c1];
+
+  let sse1 = 0, sse2 = 0;
+  for (let i = 0; i < n; i++) {
+    const x = xList[i], y = yList[i];
+    const e1 = y - (b1 * x + c1);
+    const e2 = y - ((a2 * x + b2) * x + c2);
+    sse1 += e1 * e1; sse2 += e2 * e2;
+  }
+  if (sse1 < 1e-9 || (sse1 - sse2) / sse1 < minImprove) return [0, b1, c1];
+  return [a2, b2, c2];
+}
+
+function solvePoly2([a, b, c], targetY) {
+  const c0 = c - targetY;
+  if (Math.abs(a) < 1e-12) return Math.abs(b) < 1e-12 ? [] : [-c0 / b];
+  const d = b * b - 4 * a * c0;
+  if (Math.abs(d) < 1e-12) return [-b / (2 * a)];
+  if (d < 0) return [];
+  const sqrtD = Math.sqrt(d);
+  const q = -0.5 * (b + (b >= 0 ? sqrtD : -sqrtD));
+  const x1 = q / a;
+  const x2 = Math.abs(q) > 1e-12 ? c0 / q : (-b + sqrtD) / (2 * a);
+  return x1 <= x2 ? [x1, x2] : [x2, x1];
+}
+
+function formatTtl(sec) {
+  if (sec <= 0) return "0";
+  if (sec < 3600) return `${Math.round(sec / 60)}м`;
+  if (sec < 86400) return `${(sec / 3600).toFixed(1)}ч`;
+  return `${(sec / 86400).toFixed(1)}д`;
+}
+
+// --- ПАРСИНГ ЛОГОВ И КОНФИГА ---
+function applyConfigText(text) {
+  const lines = text.split(/\r?\n/);
+  const items = [];
+  let pendingComment = "";
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i], stripped = raw.trim();
+    if (!stripped) { pendingComment = ""; continue; }
+    if (stripped.startsWith("#")) {
+      const cTxt = stripped.replace(/^#+/, "").trim();
+      const nextBlank = (i + 1 >= lines.length) || (!lines[i + 1].trim());
+      if (nextBlank || !stripped.startsWith("# ")) {
+        items.push({ kind: "section", title: cTxt });
+        pendingComment = "";
+      } else {
+        pendingComment = (pendingComment + " " + cTxt).trim();
+      }
+      continue;
+    }
+    const eqIdx = raw.indexOf("=");
+    if (eqIdx > 0) {
+      const left = raw.slice(0, eqIdx), rhs = raw.slice(eqIdx + 1);
+      const name = left.trim();
+      if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
+        const hashIdx = rhs.indexOf("#");
+        const valStr = (hashIdx >= 0 ? rhs.slice(0, hashIdx) : rhs).trim();
+        const inlineC = hashIdx >= 0 ? rhs.slice(hashIdx + 1).trim() : "";
+        items.push({
+          kind: "param", lineIdx: i, name, valStr, inlineComment: inlineC,
+          hint: inlineC || pendingComment, isBool: valStr === "True" || valStr === "False"
+        });
+        pendingComment = "";
+        // Вычисляем числовые параметры для графиков
+        if (!["True", "False"].includes(valStr) && /^[0-9.+\-*/()\s]+$/.test(valStr)) {
+          try {
+            const v = Function(`"use strict"; return (${valStr});`)();
+            if (typeof v === "number" && !isNaN(v) && name in CFG) CFG[name] = v;
+          } catch (_) {}
+        }
+        continue;
+      }
+    }
+    pendingComment = "";
+  }
+  parsedCfgLines = lines;
+  parsedCfgItems = items;
+  document.getElementById("inpCrit").value = CFG.critical_distance;
+  renderConfigForm();
+}
+
+function renderConfigForm() {
+  const box = document.getElementById("cfgFormContainer");
+  box.innerHTML = "";
+  for (const item of parsedCfgItems) {
+    if (item.kind === "section") {
+      const sec = document.createElement("div");
+      sec.className = "cfg-section";
+      sec.textContent = `▸ ${item.title.toUpperCase()}`;
+      box.appendChild(sec);
+    } else if (item.kind === "param") {
+      const row = document.createElement("div");
+      row.className = "cfg-row";
+      const top = document.createElement("div");
+      top.className = "cfg-row-top";
+      const lbl = document.createElement("span");
+      lbl.className = "cfg-name";
+      lbl.textContent = item.name;
+      top.appendChild(lbl);
+
+      if (item.isBool) {
+        const chk = document.createElement("input");
+        chk.type = "checkbox";
+        chk.checked = item.valStr === "True";
+        chk.dataset.cfgName = item.name;
+        chk.dataset.cfgType = "bool";
+        top.appendChild(chk);
+      } else {
+        const inp = document.createElement("input");
+        inp.type = "text";
+        inp.className = "cfg-input";
+        inp.value = item.valStr;
+        inp.dataset.cfgName = item.name;
+        inp.dataset.cfgType = "str";
+        top.appendChild(inp);
+      }
+      row.appendChild(top);
+      if (item.hint) {
+        const hint = document.createElement("div");
+        hint.className = "cfg-hint";
+        hint.textContent = `# ${item.hint}`;
+        row.appendChild(hint);
+      }
+      box.appendChild(row);
+    }
+  }
+}
+
+function collectConfigTextFromForm() {
+  const outLines = [...parsedCfgLines];
+  const inputs = document.querySelectorAll("[data-cfg-name]");
+  const valMap = {};
+  inputs.forEach(el => {
+    const name = el.dataset.cfgName;
+    valMap[name] = el.dataset.cfgType === "bool" ? (el.checked ? "True" : "False") : el.value.trim();
+  });
+  for (const item of parsedCfgItems) {
+    if (item.kind === "param" && valMap[item.name] !== undefined) {
+      const suffix = item.inlineComment ? `  # ${item.inlineComment}` : "";
+      outLines[item.lineIdx] = `${item.name} = ${valMap[item.name]}${suffix}`;
+    }
+  }
+  return outLines.join("\n") + "\n";
+}
+
+function parseAllLogs() {
+  if (rawFiles["config.py"]) applyConfigText(rawFiles["config.py"]);
+
+  const dataTxt = rawFiles["data_log.txt"] || "";
+  const parsed = [];
+  const flatMap = [];
+  let currT = [], currD = [], lastT = null;
+
+  for (const line of dataTxt.split(/\r?\n/)) {
+    const p = line.trim().split(/\s+/);
+    if (p.length >= 2) {
+      const d = parseFloat(p[0]), t = parseFloat(p[1]);
+      if (isNaN(d) || isNaN(t)) continue;
+      if (lastT !== null && t < lastT - 1.0) {
+        parsed.push({ times: currT, dists: currD, loggedPreds: [], batT: [], batV: [], tempT: [], tempV: [] });
+        currT = []; currD = [];
+      }
+      currT.push(t); currD.push(d);
+      flatMap.push([parsed.length, t]);
+      lastT = t;
+    }
+  }
+  if (currT.length) parsed.push({ times: currT, dists: currD, loggedPreds: [], batT: [], batV: [], tempT: [], tempV: [] });
+  if (!parsed.length) return;
+
+  // prediction_log.txt
+  const predTxt = rawFiles["prediction_log.txt"] || "";
+  let sIdx = 0, lastPt = null;
+  for (const line of predTxt.split(/\r?\n/)) {
+    const p = line.trim().split(/\s+/);
+    if (p.length >= 5) {
+      const pt = parseFloat(p[0]), rawTtl = parseFloat(p[1]);
+      const a = parseFloat(p[2]), b = parseFloat(p[3]), c = parseFloat(p[4]);
+      if ([pt, rawTtl, a, b, c].some(isNaN)) continue;
+      if (lastPt !== null && pt < lastPt - 1.0) sIdx = Math.min(sIdx + 1, parsed.length - 1);
+      parsed[sIdx].loggedPreds.push({
+        t: pt, ttl: Math.min(Math.max(0, rawTtl), MAX_TTL_CAP),
+        coeffs: [a, b, c], roots: p.slice(5).map(Number).filter(v => !isNaN(v))
+      });
+      lastPt = pt;
+    }
+  }
+
+  // system_log.txt
+  const sysTxt = rawFiles["system_log.txt"] || "";
+  let headers = null, vIdx = -1, tempIdx = -1, tIdx = -1, rowNum = 0, lastSt = null;
+  sIdx = 0;
+  for (const line of sysTxt.split(/\r?\n/)) {
+    const p = line.trim().split(/\s+/);
+    if (!p[0]) continue;
+    if (p.includes("battery_voltage") || p.includes("temp_c")) {
+      headers = p;
+      vIdx = headers.indexOf("battery_voltage");
+      tempIdx = headers.indexOf("temp_c");
+      tIdx = headers.findIndex(h => ["time", "timestamp", "uptime", "t", "sec"].includes(h));
+      continue;
+    }
+    if (headers) {
+      let tVal = rowNum * 600;
+      if (tIdx >= 0 && p[tIdx] !== undefined && !isNaN(parseFloat(p[tIdx]))) {
+        tVal = parseFloat(p[tIdx]);
+        if (lastSt !== null && tVal < lastSt - 1.0) sIdx = Math.min(sIdx + 1, parsed.length - 1);
+        lastSt = tVal;
+      } else if (rowNum < flatMap.length) {
+        [sIdx, tVal] = flatMap[rowNum];
+      } else {
+        sIdx = parsed.length - 1;
+      }
+      if (vIdx >= 0 && p[vIdx] !== undefined) {
+        const v = parseFloat(p[vIdx]);
+        if (!isNaN(v) && v > 0.1) { parsed[sIdx].batT.push(tVal); parsed[sIdx].batV.push(v); }
+      }
+      if (tempIdx >= 0 && p[tempIdx] !== undefined) {
+        const tc = parseFloat(p[tempIdx]);
+        if (!isNaN(tc)) { parsed[sIdx].tempT.push(tVal); parsed[sIdx].tempV.push(tc); }
+      }
+      rowNum++;
+    }
+  }
+
+  sessions = parsed;
+  currSessIdx = sessions.length - 1;
+  const sel = document.getElementById("selSession");
+  sel.innerHTML = sessions.map((s, i) => `<option value="${i}">Сессия ${i + 1} (${s.times.length} т.)</option>`).join("");
+  sel.value = String(currSessIdx);
+  document.getElementById("btnSaveFiles").disabled = false;
+  loadSession();
+}
+
+function buildPreds(sess, crit, winSize, useSmart) {
+  const fn = useSmart ? smartPolyfit : polyfit2;
+  const res = [];
+  for (let i = 0; i < sess.times.length; i++) {
+    const start = Math.max(0, i - (winSize - 1));
+    const tWin = sess.times.slice(start, i + 1);
+    const yWin = sess.dists.slice(start, i + 1);
+    const t0 = tWin[tWin.length - 1];
+    const coeffs = fn(tWin.map(t => t - t0), yWin);
+    const roots = solvePoly2(coeffs, crit);
+    const fRoots = roots.filter(r => r > 0);
+    const ttl = coeffs[2] <= crit ? 0 : (fRoots.length ? Math.min(Math.min(...fRoots), MAX_TTL_CAP) : 0);
+    res.push({ t: t0, ttl, coeffs, roots });
+  }
+  return res;
+}
+
+function loadSession() {
+  if (!sessions.length) return;
+  const sess = sessions[currSessIdx];
+  const mode = document.getElementById("selMode").value;
+  const crit = parseFloat(document.getElementById("inpCrit").value) || CFG.critical_distance;
+
+  if (mode === "smart") activePreds = buildPreds(sess, crit, CFG.max_datapoints, true);
+  else if (mode === "poly") activePreds = buildPreds(sess, crit, CFG.max_datapoints, false);
+  else activePreds = sess.loggedPreds;
+
+  const slider = document.getElementById("stepSlider");
+  slider.max = Math.max(0, activePreds.length - 1);
+  slider.value = slider.max;
+  drawAll();
+}
+
+// --- ОТРИСОВКА НА CANVAS ---
+function setupCanvas(cv) {
+  const dpr = window.devicePixelRatio || 1;
+  const rect = cv.getBoundingClientRect();
+  cv.width = rect.width * dpr;
+  cv.height = parseInt(cv.getAttribute("height")) * dpr;
+  const ctx = cv.getContext("2d");
+  ctx.scale(dpr, dpr);
+  return { ctx, w: rect.width, h: parseInt(cv.getAttribute("height")) };
+}
+
+function drawAll() {
+  if (!sessions.length || !activePreds.length) return;
+  const sess = sessions[currSessIdx];
+  const slider = document.getElementById("stepSlider");
+  const idx = Math.min(parseInt(slider.value), activePreds.length - 1);
+  document.getElementById("stepLabel").textContent = `${idx + 1} / ${activePreds.length}`;
+
+  const p = activePreds[idx];
+  const crit = parseFloat(document.getElementById("inpCrit").value) || CFG.critical_distance;
+  const [a, b, c] = p.coeffs;
+
+  // Статус
+  const banner = document.getElementById("statusBanner");
+  banner.className = "status-banner";
+  const fRoots = p.roots.filter(r => r > 0);
+  if (c <= crit) {
+    banner.textContent = "ТРЕВОГА: КРИТИЧЕСКИЙ УРОВЕНЬ!";
+    banner.classList.add("status-alarm");
+  } else if (fRoots.length && Math.min(...fRoots) <= CFG.alarm_before_time) {
+    banner.textContent = `ТРЕВОГА (<= ${formatTtl(CFG.alarm_before_time)}): ${formatTtl(Math.min(...fRoots))}`;
+    banner.classList.add("status-alarm");
+  } else if (fRoots.length && Math.min(...fRoots) <= CFG.warning_before_time) {
+    banner.textContent = `ВНИМАНИЕ (<= ${formatTtl(CFG.warning_before_time)}): ${formatTtl(Math.min(...fRoots))}`;
+    banner.classList.add("status-warn");
+  } else {
+    banner.textContent = `НОРМА (Сессия ${currSessIdx + 1}/${sessions.length})`;
+    banner.classList.add("status-ok");
+  }
+
+  // Текстовая сводка
+  const mType = Math.abs(a) < 1e-12 ? "ПРЯМАЯ (a=0)" : "ПАРАБОЛА (a!=0)";
+  const rStr = p.roots.length ? p.roots.map(r => `${Math.round(r)}с (${formatTtl(Math.abs(r))})`).join(", ") : "нет";
+  document.getElementById("infoBox").textContent =
+    `Модель: ${mType} | Время: ${Math.round(p.t)}с (${(p.t/3600).toFixed(2)}ч) | Уровень: ${c.toFixed(2)} см\n` +
+    `Коэфф: a=${a.toExponential(2)}, b=${b.toExponential(2)}, c=${c.toFixed(2)}\n` +
+    `TTL: ${p.ttl > 0 ? formatTtl(p.ttl) : "0 (нет пересечения)"} | Корни: ${rStr}`;
+
+  const tMin = sess.times[0], tMax = Math.max(tMin + 60, sess.times[sess.times.length - 1]);
+  const pad = { l: 42, r: 14, t: 12, b: 20 };
+
+  // 1. График уровня
+  {
+    const { ctx, w, h } = setupCanvas(document.getElementById("cvLevel"));
+    const allY = [...sess.dists, crit];
+    const yMin = Math.min(...allY) - 2, yMax = Math.max(...allY) + 2;
+    const mapX = t => pad.l + ((t - tMin) / (tMax - tMin)) * (w - pad.l - pad.r);
+    const mapY = y => h - pad.b - ((y - yMin) / (yMax - yMin)) * (h - pad.t - pad.b);
+
+    // Сетка
+    ctx.strokeStyle = "#1e293b"; ctx.lineWidth = 1;
+    for (let i = 0; i <= 4; i++) {
+      const yv = yMin + (i / 4) * (yMax - yMin);
+      const yp = mapY(yv);
+      ctx.beginPath(); ctx.moveTo(pad.l, yp); ctx.lineTo(w - pad.r, yp); ctx.stroke();
+      ctx.fillStyle = "#64748b"; ctx.font = "10px monospace"; ctx.fillText(yv.toFixed(1), 4, yp + 3);
+    }
+
+    // Крит уровень
+    ctx.strokeStyle = "#ef4444"; ctx.setLineDash([4, 4]);
+    ctx.beginPath(); ctx.moveTo(pad.l, mapY(crit)); ctx.lineTo(w - pad.r, mapY(crit)); ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Линия данных
+    ctx.strokeStyle = "#38bdf8"; ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    sess.times.forEach((t, i) => i === 0 ? ctx.moveTo(mapX(t), mapY(sess.dists[i])) : ctx.lineTo(mapX(t), mapY(sess.dists[i])));
+    ctx.stroke();
+
+    // Окно 10 точек
+    const winIdx = sess.times.map((t, i) => t <= p.t ? i : -1).filter(i => i >= 0).slice(-CFG.max_datapoints);
+    ctx.fillStyle = "#facc15";
+    winIdx.forEach(i => { ctx.beginPath(); ctx.arc(mapX(sess.times[i]), mapY(sess.dists[i]), 3.5, 0, Math.PI * 2); ctx.fill(); });
+
+    // Кривая прогноза
+    const tStart = winIdx.length ? sess.times[winIdx[0]] : p.t - 1800;
+    const horizon = fRoots.length ? Math.min(Math.max(...fRoots) * 1.1, 25000) : 3600;
+    ctx.strokeStyle = "#fb923c"; ctx.lineWidth = 2; ctx.setLineDash([6, 4]);
+    ctx.beginPath();
+    for (let k = 0; k <= 60; k++) {
+      const dt = (tStart - p.t) + (k / 60) * (horizon - (tStart - p.t));
+      const yVal = a * dt * dt + b * dt + c;
+      const xp = mapX(p.t + dt), yp = mapY(yVal);
+      if (xp >= pad.l && xp <= w - pad.r) k === 0 ? ctx.moveTo(xp, yp) : ctx.lineTo(xp, yp);
+    }
+    ctx.stroke(); ctx.setLineDash([]);
+
+    // Текущая точка
+    ctx.fillStyle = "#ef4444";
+    ctx.beginPath(); ctx.arc(mapX(p.t), mapY(c), 5, 0, Math.PI * 2); ctx.fill();
+  }
+
+  // 2. График TTL
+  {
+    const { ctx, w, h } = setupCanvas(document.getElementById("cvTtl"));
+    const sc = document.getElementById("selScale").value;
+    const cap = sc === "6h" ? Math.max(21600, CFG.warning_before_time * 1.15) : (sc === "24h" ? 86400 : MAX_TTL_CAP);
+    const trY = v => sc === "log" ? Math.log10(Math.max(1, v)) : Math.min(v, cap);
+    const yMax = sc === "log" ? Math.log10(MAX_TTL_CAP) : cap;
+    const mapX = t => pad.l + ((t - tMin) / (tMax - tMin)) * (w - pad.l - pad.r);
+    const mapY = v => h - pad.b - (trY(v) / yMax) * (h - pad.t - pad.b);
+
+    ctx.strokeStyle = "#22c55e"; ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    activePreds.forEach((pt, i) => i === 0 ? ctx.moveTo(mapX(pt.t), mapY(pt.ttl)) : ctx.lineTo(mapX(pt.t), mapY(pt.ttl)));
+    ctx.stroke();
+
+    // Пороги тревоги и внимания
+    ctx.setLineDash([4, 4]);
+    ctx.strokeStyle = "#f59e0b"; ctx.beginPath(); ctx.moveTo(pad.l, mapY(CFG.warning_before_time)); ctx.lineTo(w - pad.r, mapY(CFG.warning_before_time)); ctx.stroke();
+    ctx.strokeStyle = "#ef4444"; ctx.beginPath(); ctx.moveTo(pad.l, mapY(CFG.alarm_before_time)); ctx.lineTo(w - pad.r, mapY(CFG.alarm_before_time)); ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.fillStyle = "#ef4444";
+    ctx.beginPath(); ctx.arc(mapX(p.t), mapY(p.ttl), 4.5, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#64748b"; ctx.font = "10px monospace";
+    ctx.fillText(formatTtl(cap), 4, pad.t + 8);
+    ctx.fillText("0", 4, h - pad.b);
+  }
+
+  // 3. График АКБ + Температура
+  {
+    const { ctx, w, h } = setupCanvas(document.getElementById("cvBat"));
+    const cleanBat = sess.batT.map((t, i) => [t, sess.batV[i]]).filter(([, v]) => v >= 2.5 && v <= USB_VOLT_THRESHOLD);
+    const mapX = t => pad.l + ((t - tMin) / (tMax - tMin)) * (w - pad.l - pad.r);
+
+    if (cleanBat.length) {
+      const bVs = cleanBat.map(x => x[1]);
+      const yMin = Math.min(...bVs, CFG.battery_warning_voltage) - 0.05;
+      const yMax = Math.max(...bVs) + 0.05;
+      const mapY = v => h - pad.b - ((v - yMin) / (yMax - yMin)) * (h - pad.t - pad.b);
+
+      ctx.strokeStyle = "#ef4444"; ctx.setLineDash([4, 4]);
+      ctx.beginPath(); ctx.moveTo(pad.l, mapY(CFG.battery_warning_voltage)); ctx.lineTo(w - pad.r, mapY(CFG.battery_warning_voltage)); ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.strokeStyle = "#a855f7"; ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      cleanBat.forEach(([t, v], i) => i === 0 ? ctx.moveTo(mapX(t), mapY(v)) : ctx.lineTo(mapX(t), mapY(v)));
+      ctx.stroke();
+
+      ctx.fillStyle = "#a855f7"; ctx.font = "10px monospace";
+      ctx.fillText(`${yMax.toFixed(2)}V`, 4, pad.t + 8);
+      ctx.fillText(`${yMin.toFixed(2)}V`, 4, h - pad.b);
+
+      // Тренд АКБ
+      let startIdx = 0;
+      for (let i = 1; i < cleanBat.length; i++) if (cleanBat[i][1] - cleanBat[i - 1][1] > 0.03) startIdx = i;
+      const sub = cleanBat.slice(startIdx);
+      const dtH = sub.length >= 2 ? (sub[sub.length - 1][0] - sub[0][0]) / 3600 : 0;
+      const vCurr = cleanBat[cleanBat.length - 1][1];
+      let batSummary = `АКБ: ${vCurr.toFixed(3)} В`;
+
+      if (dtH >= 0.5) {
+        const xs = sub.map(x => x[0] / 3600), ys = sub.map(x => x[1]);
+        const mx = xs.reduce((a, b) => a + b, 0) / xs.length, my = ys.reduce((a, b) => a + b, 0) / ys.length;
+        let num = 0, den = 0;
+        for (let i = 0; i < xs.length; i++) { num += (xs[i] - mx) * (ys[i] - my); den += (xs[i] - mx) ** 2; }
+        const slope = den > 1e-9 ? num / den : 0;
+        const intercept = my - slope * mx;
+        if (slope < -1e-6) {
+          ctx.strokeStyle = "#f97316"; ctx.setLineDash([5, 3]);
+          ctx.beginPath();
+          ctx.moveTo(mapX(sub[0][0]), mapY(intercept + slope * xs[0]));
+          ctx.lineTo(mapX(sub[sub.length - 1][0]), mapY(intercept + slope * xs[xs.length - 1]));
+          ctx.stroke(); ctx.setLineDash([]);
+
+          const nonlin = vCurr > 3.95 ? 1.35 : 1.0;
+          const hrsLeft = ((vCurr - CFG.battery_warning_voltage) / (-slope)) * nonlin;
+          batSummary += ` | Спад: ${(-slope * 1000).toFixed(2)} мВ/ч | Прогноз: ~${(hrsLeft / 24).toFixed(1)} сут (${Math.round(hrsLeft)} ч)`;
+        }
+      }
+      if (sess.tempV.length) {
+        batSummary += ` | T: ${sess.tempV[sess.tempV.length - 1].toFixed(1)}°C`;
+      }
+      document.getElementById("batInfoBox").textContent = batSummary;
+    }
+
+    if (sess.tempV.length) {
+      const tMinV = Math.min(...sess.tempV) - 1, tMaxV = Math.max(...sess.tempV) + 1;
+      const mapTY = tc => h - pad.b - ((tc - tMinV) / (tMaxV - tMinV)) * (h - pad.t - pad.b);
+      ctx.strokeStyle = "#f97316"; ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      sess.tempT.forEach((t, i) => i === 0 ? ctx.moveTo(mapX(t), mapTY(sess.tempV[i])) : ctx.lineTo(mapX(t), mapTY(sess.tempV[i])));
+      ctx.stroke();
+    }
+  }
+}
+
+// --- WEB SERIAL (ПРЯМАЯ РАБОТА С ESP32 ПО USB OTG) ---
+let serialPort = null;
+
+async function execRawRepl(pythonCode) {
+  if (!serialPort) throw new Error("Порт не подключен");
+  const writer = serialPort.writable.getWriter();
+  const reader = serialPort.readable.getReader();
+  const enc = new TextEncoder(), dec = new TextDecoder();
+  let rxBuf = "";
+
+  const send = async str => { await writer.write(enc.encode(str)); };
+  const readUntil = async (marker, timeoutMs = 8000) => {
+    const start = Date.now();
+    while (!rxBuf.includes(marker)) {
+      if (Date.now() - start > timeoutMs) throw new Error("Таймаут ответа от ESP32");
+      const { value, done } = await Promise.race([
+        reader.read(),
+        new Promise((_, rej) => setTimeout(() => rej(new Error("Таймаут чтения")), timeoutMs))
+      ]);
+      if (done) break;
+      rxBuf += dec.decode(value, { stream: true });
+    }
+    const idx = rxBuf.indexOf(marker);
+    const out = rxBuf.slice(0, idx);
+    rxBuf = rxBuf.slice(idx + marker.length);
+    return out;
+  };
+
+  try {
+    await send("\x03\x03"); // Ctrl-C
+    await new Promise(r => setTimeout(r, 150));
+    await send("\x01");     // Ctrl-A (Raw REPL)
+    await readUntil("raw REPL; CTRL-B to exit", 4000);
+    await send(pythonCode + "\x04"); // Ctrl-D (Execute)
+    await readUntil("OK", 4000);
+    const stdout = await readUntil("\x04", 12000);
+    const stderr = await readUntil("\x04", 4000);
+    await send("\x02");     // Ctrl-B (Exit Raw REPL)
+    if (stderr.trim()) throw new Error(stderr.trim());
+    return stdout;
+  } finally {
+    writer.releaseLock();
+    reader.releaseLock();
+  }
+}
+
+document.getElementById("btnConnect").onclick = async () => {
+  if (!("serial" in navigator)) {
+    alert("Ваш браузер не поддерживает Web Serial API. Откройте страницу в Google Chrome на Android или ПК.");
+    return;
+  }
+  try {
+    serialPort = await navigator.serial.requestPort();
+    await serialPort.open({ baudRate: 115200 });
+    document.getElementById("usbState").textContent = "USB: подключено";
+    document.getElementById("usbState").style.color = "#22c55e";
+    ["btnFetchUsb", "btnClearUsb", "btnReadCfgUsb", "btnWriteCfgUsb"].forEach(id => document.getElementById(id).disabled = false);
+    logMsg("ESP32 подключен по USB.");
+  } catch (e) {
+    logMsg("Ошибка подключения: " + e.message);
+  }
+};
+
+document.getElementById("btnFetchUsb").onclick = async () => {
+  try {
+    logMsg("Чтение файлов с ESP32...");
+    const script = `
+import os
+for fn in ('data_log.txt', 'prediction_log.txt', 'system_log.txt', 'config.py'):
+    print('===FILE:' + fn + '===')
+    try:
+        with open(fn, 'r') as f:
+            print(f.read())
+    except Exception as e:
+        print('__ERR__')
+`;
+    const out = await execRawRepl(script);
+    const parts = out.split("===FILE:");
+    for (const part of parts) {
+      const endHdr = part.indexOf("===\r\n") >= 0 ? part.indexOf("===\r\n") : part.indexOf("===\n");
+      if (endHdr > 0) {
+        const fname = part.slice(0, endHdr).trim();
+        const body = part.slice(endHdr + 4).trim();
+        if (!body.startsWith("__ERR__")) rawFiles[fname] = body;
+      }
+    }
+    parseAllLogs();
+    document.getElementById("cfgSourceLabel").textContent = "Загружено с ESP32 по USB";
+    logMsg("Логи и config.py успешно загружены с платы!");
+  } catch (e) {
+    logMsg("Ошибка чтения с платы: " + e.message);
+  }
+};
+
+document.getElementById("btnClearUsb").onclick = async () => {
+  if (!confirm("Безвозвратно удалить файлы логов с флеш-памяти ESP32?")) return;
+  try {
+    const script = `
+import os
+for fn in ('data_log.txt', 'prediction_log.txt', 'system_log.txt'):
+    try: os.remove(fn)
+    except: pass
+print('CLEARED')
+`;
+    await execRawRepl(script);
+    logMsg("Файлы логов на ESP32 очищены.");
+  } catch (e) {
+    logMsg("Ошибка очистки: " + e.message);
+  }
+};
+
+document.getElementById("btnReadCfgUsb").onclick = () => document.getElementById("btnFetchUsb").click();
+
+document.getElementById("btnWriteCfgUsb").onclick = async () => {
+  try {
+    const newCfg = collectConfigTextFromForm();
+    const b64 = btoa(unescape(encodeURIComponent(newCfg)));
+    const script = `
+import ubinascii, sys
+data = ubinascii.a2b_base64('${b64}')
+with open('config.py', 'wb') as f:
+    f.write(data)
+sys.modules.pop('config', None)
+import config
+print('CFG_SAVED')
+`;
+    const res = await execRawRepl(script);
+    if (res.includes("CFG_SAVED")) {
+      rawFiles["config.py"] = newCfg;
+      applyConfigText(newCfg);
+      loadSession();
+      logMsg("config.py записан и проверен. Отправка команды перезагрузки...");
+      try { await execRawRepl("import machine; machine.reset()"); } catch (_) {}
+      alert("config.py успешно записан на ESP32 и устройство перезагружено!");
+    }
+  } catch (e) {
+    alert("Ошибка записи config.py: " + e.message);
+  }
+};
+
+// --- РАБОТА С ЛОКАЛЬНЫМИ ФАЙЛАМИ И ИНТЕРФЕЙСОМ ---
+document.getElementById("btnOpenLocal").onclick = () => document.getElementById("fileInput").click();
+document.getElementById("fileInput").onchange = async e => {
+  for (const file of e.target.files) {
+    rawFiles[file.name] = await file.text();
+  }
+  document.getElementById("cfgSourceLabel").textContent = "Локальные файлы";
+  parseAllLogs();
+  logMsg(`Загружено локальных файлов: ${e.target.files.length}`);
+};
+
+document.getElementById("btnSaveFiles").onclick = () => {
+  const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+  for (const fname of ["data_log.txt", "prediction_log.txt", "system_log.txt", "config.py"]) {
+    if (!rawFiles[fname]) continue;
+    const blob = new Blob([rawFiles[fname]], { type: "text/plain;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `${stamp}_${fname}`;
+    a.click();
+  }
+  logMsg("Архив файлов сохранён в Загрузки.");
+};
+
+document.querySelectorAll(".tab").forEach(tab => {
+  tab.onclick = () => {
+    document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
+    tab.classList.add("active");
+    document.getElementById("tab-plots").classList.toggle("hidden", tab.dataset.tab !== "plots");
+    document.getElementById("tab-config").classList.toggle("hidden", tab.dataset.tab !== "config");
+    if (tab.dataset.tab === "plots") drawAll();
+  };
+});
+
+document.getElementById("selSession").onchange = e => { currSessIdx = parseInt(e.target.value); loadSession(); };
+document.getElementById("selMode").onchange = loadSession;
+document.getElementById("selScale").onchange = drawAll;
+document.getElementById("inpCrit").onchange = loadSession;
+document.getElementById("stepSlider").oninput = drawAll;
+window.onresize = drawAll;
+
+// Инициализация формы конфига при старте
+applyConfigText(rawFiles["config.py"]);
+</script>
+</body>
+</html>

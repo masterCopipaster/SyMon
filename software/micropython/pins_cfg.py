@@ -1,0 +1,1 @@
+bat_pin = 0sound_pin = 10takeline_pin = 6trigger_pin = 7echo_pin = 8led_pin = 5

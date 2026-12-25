@@ -4,6 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>Полевой пульт датчика уровня воды</title>
+<link rel="manifest" href="./manifest.json">
+<meta name="theme-color" content="#0f172a">
 <style>
   :root {
     --bg: #0f172a;
@@ -911,6 +913,13 @@ window.onresize = drawAll;
 
 // Инициализация формы конфига при старте
 applyConfigText(rawFiles["config.py"]);
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js')
+      .then(() => logMsg('Офлайн-режим (PWA) активирован.'))
+      .catch(err => logMsg('Ошибка PWA: ' + err.message));
+  });
+}
 </script>
 </body>
 </html>

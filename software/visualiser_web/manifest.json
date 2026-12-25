@@ -1,0 +1,17 @@
+{
+  "name": "Полевой пульт датчика Сифона",
+  "short_name": "HydroMonitor",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://w3.org' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='110' fill='%230f172a'/%3E%3Cpath d='M256 96C256 96 136 232 136 312C136 378.3 189.7 432 256 432C322.3 432 376 378.3 376 312C376 232 256 96 256 96Z' fill='%2338bdf8'/%3E%3C/svg%3E",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
